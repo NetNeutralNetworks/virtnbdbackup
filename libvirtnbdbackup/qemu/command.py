@@ -15,6 +15,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 
+import time
 import logging
 import tempfile
 import subprocess
@@ -28,6 +29,9 @@ from libvirtnbdbackup.objects import processInfo
 
 log = logging.getLogger(__name__)
 
+# seconds to wait for a started daemon to write its pid file
+PID_TIMEOUT = 10.0
+
 
 def _readlog(logFile: str, cmd: str) -> str:
     try:
@@ -38,6 +42,19 @@ def _readlog(logFile: str, cmd: str) -> str:
         raise ProcessError(
             f"Failed to execute [{cmd}]: Unable to get error message: {errmsg}"
         ) from errmsg
+
+
+def _readpid(pidFile: str, cmd: str) -> int:
+    """Read process id from pid file. A daemon may write it after its
+    parent process has exited (nbdkit), so wait for it to show up."""
+    deadline = time.monotonic() + PID_TIMEOUT
+    while True:
+        pid = _readlog(pidFile, cmd)
+        if pid.isdigit():
+            return int(pid)
+        if time.monotonic() >= deadline:
+            raise ProcessError(f"Unable to start [{cmd}]: no pid in [{pidFile}]")
+        time.sleep(0.05)
 
 
 def _readpipe(p: "subprocess.Popen[bytes]") -> Tuple[str, str]:
@@ -86,7 +103,7 @@ def run(cmdLine: List[str], pidFile: str = "", toPipe: bool = False) -> processI
                 out, err = _readpipe(p)
 
             if pidFile != "":
-                realPid = int(_readlog(pidFile, ""))
+                realPid = _readpid(pidFile, cmdLine[0])
             else:
                 realPid = p.pid
 
